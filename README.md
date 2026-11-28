@@ -327,6 +327,13 @@ worker remains confined to the intent it claimed.
   for every call.
 - **MCP servers, skills, memory and a workspace**: extend the agent with remote tools and reusable
   prompt/playbook material.
+- **Bundled skill pack**: eleven `hunt-*` skills route a weakness class (access, auth, business
+  logic, CSRF, info disclosure, IDOR, misconfig, open redirect, RCE, SQLi, XSS) to a curated
+  pt-BR reference library under `skills/<name>/references/`, and ten methodology skills
+  (`bug-bounty`, `bb-methodology`, `triage-validation`, `report-writing`, `evidence-hygiene`,
+  `security-arsenal`, `recon-scope-triage`, `redteam-mindset`, `redteam-report-template`,
+  `bugcrowd-reporting`) carry the workflow and finding-quality gates. The pack is seeded visible
+  to the `pentest` and `worker` agents; toggle it per agent in **System → Skills**.
 - **Web search**: the agent's search tool uses Brave, Tavily or the opt-in Keenable backend,
   configured in **System → Settings** with the key encrypted at rest; search can also egress
   through its own proxy.
@@ -582,6 +589,15 @@ runtime supports it.
 "Ollama", default base URL `http://127.0.0.1:11434/v1`). Optional:
 `ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway`), `ARTEX_LLM_MODEL`,
 `ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`.
+
+**OpenCode credential fallback**: when neither the environment nor a saved UI profile supplies an
+LLM key, ARTEX reads a local OpenCode install — `opencode.json(c)` provider entries
+(`options.baseURL`, `options.apiKey`, and the default `model`) first, then
+`~/.local/share/opencode/auth.json` for providers with a known public API root. An explicit
+`ARTEX_LLM_PROVIDER` or key that fails closed is never replaced by the fallback. Disable it with
+`ARTEX_OPENCODE_DISABLE=1`; override the selection with `ARTEX_OPENCODE_PROVIDER`,
+`ARTEX_OPENCODE_MODEL`, `ARTEX_OPENCODE_DIR`, `ARTEX_OPENCODE_DATA_DIR` or
+`ARTEX_OPENCODE_AUTH_FILE`. The credential files are read, never copied or written.
 
 **Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
 `https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append

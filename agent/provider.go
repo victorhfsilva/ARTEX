@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
@@ -228,12 +229,31 @@ func compactionConfig(windowTokens int) *compaction.Config {
 //	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1)
 //	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials (unused for ollama)
+//
+// When no ARTEX/cloud credential is specified at all, it falls back to the
+// credentials of a local OpenCode installation (FromOpencode). An explicit
+// provider or key that fails closed (for example a bedrock-gateway without a
+// token) is never replaced by the OpenCode fallback.
 func FromEnv() (Config, bool) {
+	c, _, ok := FromEnvSource()
+	return c, ok
+}
+
+// FromEnvSource is FromEnv plus the credential source: "env" for environment
+// configuration, "opencode:<provider>" for the OpenCode fallback, or "" when no
+// usable configuration was found.
+func FromEnvSource() (Config, string, bool) {
 	// Case- and space-insensitive: "Ollama" used to miss every case below and
 	// fall through to anthropic, sending ANTHROPIC_API_KEY to the Ollama base URL.
 	prov := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_LLM_PROVIDER")))
 	anthKey := os.Getenv("ANTHROPIC_API_KEY")
 	oaiKey := os.Getenv("OPENAI_API_KEY")
+	gatewayKey := strings.TrimSpace(os.Getenv("ARTEX_LLM_API_KEY"))
+
+	// No credential was specified anywhere: use the local OpenCode installation.
+	if prov == "" && anthKey == "" && oaiKey == "" && gatewayKey == "" {
+		return FromOpencode()
+	}
 
 	if prov == "" {
 		switch {
@@ -242,7 +262,7 @@ func FromEnv() (Config, bool) {
 		case oaiKey != "":
 			prov = "openai"
 		default:
-			return Config{}, false
+			return Config{}, "", false
 		}
 	}
 
@@ -279,23 +299,72 @@ func FromEnv() (Config, bool) {
 		}
 	case "bedrock-gateway":
 		c.Format = FormatBedrockGateway
-		c.APIKey = strings.TrimSpace(os.Getenv("ARTEX_LLM_API_KEY"))
+		c.APIKey = gatewayKey
 		c.CustomHeaders = os.Getenv("ARTEX_LLM_CUSTOM_HEADERS")
 		if c.BaseURL == "" || c.Model == "" {
-			return Config{}, false
+			return Config{}, "", false
 		}
 	default:
 		c.Format = llm.FormatAnthropic
 		c.APIKey = anthKey
 		if c.Model == "" {
-			c.Model = "claude-opus-4-8"
+			c.Model = ""
 		}
 	}
 	// Ollama runs without a key: only the cloud formats gate on one.
 	if c.APIKey == "" && c.NeedsAPIKey() {
-		return Config{}, false
+		return Config{}, "", false
 	}
-	return c, true
+	return c, "env", true
+}
+
+// FromOpencode resolves a Config from a local OpenCode installation when ARTEX
+// has no LLM credential of its own. It reads opencode.json(c) provider entries
+// first (explicit endpoint, key and model), then auth.json keys for providers
+// with a known public API root. ARTEX_OPENCODE_PROVIDER narrows the selection,
+// ARTEX_OPENCODE_MODEL (or ARTEX_LLM_MODEL) overrides the model, and
+// ARTEX_LLM_BASE_URL / ARTEX_LLM_PROXY / ARTEX_LLM_STREAM still apply.
+func FromOpencode() (Config, string, bool) {
+	creds := config.OpencodeCredentials()
+	if len(creds) == 0 {
+		return Config{}, "", false
+	}
+	want := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_OPENCODE_PROVIDER")))
+	modelOverride := strings.TrimSpace(os.Getenv("ARTEX_OPENCODE_MODEL"))
+	if modelOverride == "" {
+		modelOverride = strings.TrimSpace(os.Getenv("ARTEX_LLM_MODEL"))
+	}
+	baseOverride := strings.TrimSpace(os.Getenv("ARTEX_LLM_BASE_URL"))
+	proxy := strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY"))
+	stream := !isFalsy(os.Getenv("ARTEX_LLM_STREAM"))
+
+	for _, cr := range creds {
+		if want != "" && strings.ToLower(cr.Name) != want && strings.ToLower(cr.Provider) != want {
+			continue
+		}
+		if cr.APIKey == "" && cr.Provider != "ollama" {
+			continue
+		}
+		model := modelOverride
+		if model == "" {
+			model = cr.Model
+		}
+		base := baseOverride
+		if base == "" {
+			base = cr.BaseURL
+		}
+		cfg := ConfigFrom(cr.Provider, model, base, cr.APIKey, proxy)
+		cfg.Stream = stream
+		// OpenCode Zen rejects requests without its session header.
+		if cr.Name == "opencode" && cfg.SessionHeaderKey == "" {
+			cfg.SessionHeaderKey = "x-opencode-session"
+		}
+		if cfg.APIKey == "" && cfg.NeedsAPIKey() {
+			continue
+		}
+		return cfg, "opencode:" + cr.Name, true
+	}
+	return Config{}, "", false
 }
 
 // ConfigFrom builds a Config from UI-provided strings (provider defaults to

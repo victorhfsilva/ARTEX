@@ -408,6 +408,32 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
 	"api-recon": {"pentest", "worker"},
+
+	// Bug-bounty skill pack (imported from the operator's hunt library). The
+	// methodology skills carry the workflow and the finding-quality gates; the
+	// hunt-* skills route to a pt-BR reference library per weakness class. Both
+	// the solo pentest agent and the exploration workers see them by default.
+	"bug-bounty":              {"pentest", "worker"},
+	"bb-methodology":          {"pentest", "worker"},
+	"triage-validation":       {"pentest", "worker"},
+	"report-writing":          {"pentest", "worker"},
+	"evidence-hygiene":        {"pentest", "worker"},
+	"security-arsenal":        {"pentest", "worker"},
+	"recon-scope-triage":      {"pentest", "worker"},
+	"redteam-mindset":         {"pentest", "worker"},
+	"redteam-report-template": {"pentest", "worker"},
+	"bugcrowd-reporting":      {"pentest", "worker"},
+	"hunt-access":             {"pentest", "worker"},
+	"hunt-auth":               {"pentest", "worker"},
+	"hunt-business-logic":     {"pentest", "worker"},
+	"hunt-csrf":               {"pentest", "worker"},
+	"hunt-info-disclosure":    {"pentest", "worker"},
+	"hunt-idor":               {"pentest", "worker"},
+	"hunt-misconfig":          {"pentest", "worker"},
+	"hunt-open-redirect":      {"pentest", "worker"},
+	"hunt-rce":                {"pentest", "worker"},
+	"hunt-sqli":               {"pentest", "worker"},
+	"hunt-xss":                {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

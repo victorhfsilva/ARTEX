@@ -319,11 +319,18 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		} else {
 			log.Printf("[engine] LLM configured from DB: %s / %s", cfg.Provider(), cfg.Model)
 		}
-	} else if cfg, ok := agent.FromEnv(); ok {
+	} else if cfg, src, ok := agent.FromEnvSource(); ok {
+		// Tag the provider source for the LLM record ("env" or "opencode:<id>")
+		// so the usage ledger distinguishes the OpenCode credential fallback.
+		if src != "" {
+			s.cfgMu.Lock()
+			s.llmProf = src
+			s.cfgMu.Unlock()
+		}
 		if err := s.applyLLM(cfg); err != nil {
-			log.Printf("[engine] env provider init failed — engine idle: %v", err)
+			log.Printf("[engine] %s provider init failed — engine idle: %v", src, err)
 		} else {
-			log.Printf("[engine] LLM configured from env: %s / %s", cfg.Provider(), cfg.Model)
+			log.Printf("[engine] LLM configured from %s: %s / %s", src, cfg.Provider(), cfg.Model)
 		}
 	} else {
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")

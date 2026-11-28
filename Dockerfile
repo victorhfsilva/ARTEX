@@ -15,6 +15,10 @@
 # only; the frontend static export is architecture-independent.
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS web
 ENV NEXT_TELEMETRY_DISABLED=1
+# Prefer IPv4 for DNS. The build uses the host network (see docker-compose.yml),
+# and on a host with a broken IPv6 route Node/npm resolve registries to IPv6 first
+# and then hang or fail on the connection. ipv4first makes npm use the working path.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -231,6 +235,12 @@ RUN set -eux; \
     echo "nuclei templates visible at build time: $templates"; \
     test "$templates" -gt 10000
 
+# Prefer IPv4 for DNS in every Node/npm process below (bbot's retirejs deps and the
+# Playwright install). The build uses the host network (see docker-compose.yml), and
+# on a host with a broken IPv6 route Node/npm resolve registries to IPv6 first and
+# then hang or fail; ipv4first makes them use the working IPv4 path.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
+
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Pinned
 # version, own venv to isolate from the image python. Module dependencies are
@@ -238,6 +248,15 @@ RUN set -eux; \
 # would fail under a program's egress allowlist.
 ARG BBOT_VERSION=3.0.2
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
+#
+# One module's dependency install (retirejs downloads its own Node and runs npm)
+# can fail transiently while the others succeed. --install-all-deps still exits 0
+# and caches that failure, so the verification run below retries it. The retry
+# also clears retirejs's partial artifacts first: its Ansible get_url task runs
+# with the default force=no, so a truncated node-*.tar.xz left by a failed attempt
+# is reused by every later attempt and the install fails the same way forever.
+# Removing the tarball and the half-extracted/half-installed trees forces a fresh
+# download and npm install on the next try.
 RUN set -eux; \
     python -m venv /opt/bbot; \
     /opt/bbot/bin/pip install --no-cache-dir "bbot==${BBOT_VERSION}"; \
@@ -254,9 +273,15 @@ RUN set -eux; \
       printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
     fi; \
     bbot --version >/dev/null; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
-    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
+    install_ok=0; \
+    for i in 1 2 3 4 5; do \
+      bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --retry-deps --no-color >/tmp/bbot-dry.log 2>&1 || true; \
+      if ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log; then install_ok=1; break; fi; \
+      rm -f /root/.bbot/temp/node-*.tar.xz; \
+      rm -rf /root/.bbot/tools/node-v* /root/.bbot/tools/retirejs; \
+      sleep 10; \
+    done; \
+    [ "$install_ok" = 1 ] || { cat /tmp/bbot-dry.log; exit 1; }
 
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.

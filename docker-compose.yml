@@ -26,6 +26,14 @@ services:
     # publish the tag this file would pull.
     build:
       context: .
+      # Build with the host network namespace so the build's package and module
+      # downloads resolve DNS. The default BuildKit build network copies the
+      # host's /etc/resolv.conf into an isolated sandbox; on hosts using
+      # systemd-resolved that file points at the stub 127.0.0.53, which is the
+      # sandbox's own loopback and answers nothing, so apt/npm/go/curl fail with
+      # "Temporary failure resolving 'deb.debian.org'". The host namespace uses
+      # the host's real resolver instead.
+      network: host
       args:
         ARTEX_VERSION: ${ARTEX_VERSION:-dev}
         ARTEX_REVISION: ${ARTEX_REVISION:-}
